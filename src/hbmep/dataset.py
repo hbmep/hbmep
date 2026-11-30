@@ -9,43 +9,44 @@ from sklearn.preprocessing import LabelEncoder
 logger = logging.getLogger(__name__)
 
 
-def fit_transform(
-    df: pd.DataFrame,
-    *,
-    features: list[str],
-    intensity: str | None = None,
-    response: list[str] | None = None
-) -> tuple[pd.DataFrame, dict[str, LabelEncoder]]:
-    df = df.copy()
-    encoder = defaultdict(LabelEncoder)
-    df[features] = (
-        df[features]
-        .apply(lambda x: encoder[x.name].fit_transform(x))
-    )
-    return df, encoder
-
-
 def process(
     df: pd.DataFrame,
     *,
     intensity: str,
     features: list[str],
     response: list[str],
-    mask_non_positive: bool = True
+    mask_non_positive: bool = True,
 ) -> tuple[pd.DataFrame, dict[str, LabelEncoder]]:
-    present = [*features, *response]
+    if not (
+        isinstance(features, list)
+        and all(isinstance(feature, str) for feature in features)
+    ):
+        raise TypeError(
+            "features must be a list of column names. "
+        )
+
+    required = [*features, *response]
     if intensity:
-        present.append(intensity)
-    assert set(present) <= set(df.columns)
-    # Positive response constraint
+        required.append(intensity)
+
+    missing = set(required) - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing columns: {sorted(missing)}")
+
+    df = df.copy()
+
     if mask_non_positive:
-        non_positive_obs = df[response].values <= 0
-        num_non_positive_obs = non_positive_obs.sum()
-        if num_non_positive_obs:
-            df = df.copy()
-            df[response] = np.where(non_positive_obs, np.nan, df[response].values)
-            logger.info(f"Masked {num_non_positive_obs} non-positive observations")
-    df, encoder = fit_transform(df, features=features)
+        non_positive = df[response] <= 0
+        count = non_positive.to_numpy().sum()
+        if count:
+            df[response] = df[response].mask(non_positive)
+            logger.info(f"Masked {count} non-positive observations")
+
+    encoder = {}
+    for feature in features:
+        encoder[feature] = LabelEncoder()
+        df[feature] = encoder[feature].fit_transform(df[feature])
+
     return df, encoder
 
 
@@ -53,17 +54,15 @@ def inverse_transform(
     df: pd.DataFrame,
     *,
     encoder: dict[str, LabelEncoder],
-    features: list[str],
-    intensity: str | None = None,
-    response: list[str] | None = None
+    features: list[str] | None = None,
 ) -> pd.DataFrame:
-    df = df.copy()
     if features is None:
-        features = list(encoder.keys())
-    df[features] = (
-        df[features]
-        .apply(lambda x: encoder[x.name].inverse_transform(x))
-    )
+        features = list(encoder)
+
+    df = df.copy()
+    for feature in features:
+        df[feature] = encoder[feature].inverse_transform(df[feature])
+
     return df
 
 
@@ -71,12 +70,11 @@ def make_features(
     df: pd.DataFrame,
     *,
     features: list[str],
-    intensity: str | None = None,
-    response: list[str] | None = None
-):
-    zeros = pd.Series([(0,)] * df.shape[0])
-    df_features = df[features].apply(tuple, axis=1) if len(features) else zeros
-    return df_features
+) -> pd.Series:
+    if features:
+        return df[features].apply(tuple, axis=1)
+
+    return pd.Series([(0,)] * len(df), index=df.index)
 
 
 def make_prediction_dataset(
@@ -87,47 +85,48 @@ def make_prediction_dataset(
     num_points: int = 100,
     min_intensity: float | None = None,
     max_intensity: float | None = None,
-    response: list[str] | None = None,
-    scale: str = "linear",
+    scale: str = "linear",  # "linear", "log"
 ) -> pd.DataFrame:
-    df_features = make_features(df, features=features)
-    prediction_df = (
-        df.groupby(df_features)
-        .agg({intensity: ["min", "max"]})
-        .copy()
-    )
-    prediction_df.columns = prediction_df.columns.map(lambda x: x[1])
-    prediction_df = prediction_df.reset_index().copy()
+    if num_points < 1:
+        raise ValueError("num_points must be positive")
 
-    if min_intensity is not None:
-        prediction_df["min"] = min_intensity
-    if max_intensity is not None:
-        prediction_df["max"] = max_intensity
+    if scale not in {"linear", "log"}:
+        raise ValueError(f"Unknown scale: {scale!r}")
 
-    if scale == "linear":
-        space_fn = np.linspace
-        transform_fn = lambda x: x
-    elif scale == "ln":
-        space_fn = partial(np.logspace, base=np.e)
-        transform_fn = lambda x: np.log(x)
-    elif scale.startswith("log"):
-        base = int(scale[3:])
-        space_fn = partial(np.logspace, base=base)
-        transform_fn = lambda x: np.log(x) / np.log(base)
-    else:
-        raise NotImplementedError(f"Scale {scale} not implemented")
+    groups = df.groupby(make_features(df, features=features), sort=True)
+    frames = []
 
-    prediction_df[intensity] = (
-        prediction_df[["min", "max"]].apply(tuple, axis=1)
-        .apply(
-            lambda x:
-            space_fn(transform_fn(x[0]), transform_fn(x[1]), num_points)
+    for combination, group in groups:
+        lo = (
+            group[intensity].min()
+            if min_intensity is None else min_intensity
         )
-    )
-    prediction_df = prediction_df.explode(column=intensity)
-    if len(features):
-        prediction_df[features] = prediction_df["index"].apply(pd.Series)
-    prediction_df = prediction_df[[intensity] + features].copy()
-    prediction_df[intensity] = prediction_df[intensity].astype(float)
-    prediction_df = prediction_df.reset_index(drop=True).copy()
-    return prediction_df
+        hi = (
+            group[intensity].max()
+            if max_intensity is None else max_intensity
+        )
+
+        if not np.isfinite(lo) or not np.isfinite(hi) or lo > hi:
+            raise ValueError(
+                f"Invalid intensity bounds for {combination}: {lo}, {hi}"
+            )
+
+        if scale == "linear":
+            grid = np.linspace(lo, hi, num_points)
+        else:
+            if lo <= 0:
+                raise ValueError(
+                    "Logarithmic spacing requires positive intensity bounds"
+                )
+            grid = np.geomspace(lo, hi, num_points)
+
+        frame = pd.DataFrame({intensity: grid})
+        for feature, value in zip(features, combination):
+            frame[feature] = value
+
+        frames.append(frame)
+
+    if not frames:
+        return df[[intensity, *features]].iloc[:0].copy()
+
+    return pd.concat(frames, ignore_index=True)
