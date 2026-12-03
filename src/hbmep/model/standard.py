@@ -427,3 +427,27 @@ class StandardHB(BaseModel):
             self.use_correlated_priors
         )
         return self
+
+    @property
+    def population_sites(self):
+        names = [
+            site.a.loc,
+            site.a.scale,
+            site.b.scale,
+            site.g.scale,
+            site.h.scale,
+            site.v.scale,
+            site.c1.scale,
+        ]
+
+        if self.likelihood == "gamma":
+            names.append(site.c2.scale)
+
+        if self.use_correlated_priors:
+            names.extend([
+                site.b.loc,
+                site.h.loc,
+                "abh_corr_chol",
+            ])
+
+        return tuple(names)
