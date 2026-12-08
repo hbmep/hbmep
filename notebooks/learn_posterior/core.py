@@ -10,13 +10,13 @@ logger = logging.getLogger(__name__)
 
 RESPONSE = [
     "PKPK_APB",
-    "PKPK_ECR",
-    "PKPK_FCR",
+    # "PKPK_ECR",
+    # "PKPK_FCR",
 ]
 
 BUILD_DIR = os.path.expanduser(
     f"~/reports/hbmep/notebooks/learn_posterior/"
-    f"r{len(RESPONSE):02d}"
+    f"num_response_{len(RESPONSE):02d}"
 )
 os.makedirs(BUILD_DIR, exist_ok=True)
 
