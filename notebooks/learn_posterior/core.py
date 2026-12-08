@@ -4,6 +4,7 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 import logging
 
 import hbmep as mep
+from jax import random
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -60,8 +61,15 @@ def main():
     model = mep.StandardHB(**model_kw)
 
     df, encoder = model.process(df)
-    mcmc, post = model.run(df)
+    _, post = model.run(df)
     model.print_summary(post)
+
+    num_draws = post[mep.site.a].shape[0]
+    idx = random.permutation(random.key(162), num_draws)
+    post = {
+        name: values[idx]
+        for name, values in post.items()
+    }
 
     inf = mep.InferenceResult(
         model=model,
