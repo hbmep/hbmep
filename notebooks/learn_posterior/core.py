@@ -17,7 +17,6 @@ RESPONSE = [
 
 BUILD_DIR = os.path.expanduser(
     f"~/reports/hbmep/notebooks/learn_posterior/"
-    f"num_response_{len(RESPONSE):02d}"
 )
 os.makedirs(BUILD_DIR, exist_ok=True)
 
