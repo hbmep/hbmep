@@ -13,10 +13,6 @@ hbMEP is a Python library for hierarchical Bayesian estimation of motor-evoked p
 
 ## How to use this guide
 
-```{warning}
-This guide is a work in progress. If you have any questions or suggestions, please let us know by opening an issue on the [GitHub issue tracker](https://github.com/hbmep/hbmep/issues).
-```
-
 To begin, you can follow the {ref}`installation` guide to install hbMEP on your computer.
 After that, you can learn most of what you need from the tutorials below.
 We recommend starting with {ref}`getting_started` and going from there.
