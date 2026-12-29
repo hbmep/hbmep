@@ -120,7 +120,7 @@ class StandardHB(BaseModel):
             fn_names.append(site.v)
         if use_c2:
             lik_names.append(site.c2)
-        
+
         scales = {
             name: pyro.sample(
                 site(name).scale,
@@ -316,7 +316,7 @@ class StandardHB(BaseModel):
             else:
                 q = pyro.sample(site.outlier_prob, dist.Uniform(0.0, 0.01))
 
-        mask_obs=True if response is None else ~np.isnan(response)
+        mask_obs = True if response is None else ~np.isnan(response)
 
         with pyro.handlers.mask(mask=mask_obs):
             with pyro.plate(site.num_response, self.num_response):
