@@ -3,59 +3,39 @@ import json
 import logging
 import os
 import pickle
-from typing import Any
+from dataclasses import dataclass
+from typing import Generic, TypeVar
 
 import numpy as np
 import pandas as pd
 from numpyro.infer import MCMC
 from sklearn.preprocessing import LabelEncoder
 
+from hbmep.model import BaseModel
+
 logger = logging.getLogger(__name__)
 
 POSTERIOR_DIR = "posterior"
 POSTERIOR_KEYS_PKL = "keys.pkl"
 POSTERIOR_META_JSON = "meta.json"
-DATA_FILE = "data.pkl"
+DF_FILE = "df.pkl"
+ENCODER_FILE = "encoder.pkl"
+DATA_FILE = "data.pkl"  # Legacy file containing (df, encoder)
 MODEL_STATE_FILE = "model_state.pkl"
 MCMC_FILE = "mcmc.pkl"
 
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
 
 def save(
+    output_dir: str,
     *,
     model_state: dict | None = None,
     posterior: dict[str, np.ndarray] | None = None,
     df: pd.DataFrame | None = None,
     encoder: dict[str, LabelEncoder] | None = None,
     mcmc: MCMC | None = None,
-    output_dir: str | None = None,
 ) -> None:
-    """
-    Save hbMEP output to a directory.
-
-    Parameters
-    ----------
-    model_state
-        Output of `model.state_dict()`.
-    posterior
-        Posterior samples as a dict of arrays.
-    df
-        Dataframe to save.
-    encoder
-        Feature encoders returned by `model.load(...)`.
-    mcmc
-        NumPyro MCMC object.
-    output_dir
-        Destination directory.
-
-    Notes
-    -----
-    - Any argument may be None, in which case it is skipped.
-    - Posterior arrays are saved separately as `.npy` files under
-      `{output_dir}/posterior/`.
-    """
-    if output_dir is None:
-        raise ValueError("output_dir must be provided")
-
     os.makedirs(output_dir, exist_ok=True)
 
     if model_state is not None:
@@ -63,10 +43,19 @@ def save(
         with open(output_path, "wb") as f:
             pickle.dump((model_state,), f, protocol=pickle.HIGHEST_PROTOCOL)
 
-    if df is not None or encoder is not None:
-        output_path = os.path.join(output_dir, DATA_FILE)
+    if df is not None:
+        output_path = os.path.join(output_dir, DF_FILE)
         with open(output_path, "wb") as f:
-            pickle.dump((df, encoder), f, protocol=pickle.HIGHEST_PROTOCOL)
+            pickle.dump(df, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+    if encoder is not None:
+        encoder_classes = {
+            name: label_encoder.classes_
+            for name, label_encoder in encoder.items()
+        }
+        output_path = os.path.join(output_dir, ENCODER_FILE)
+        with open(output_path, "wb") as f:
+            pickle.dump(encoder_classes, f, protocol=pickle.HIGHEST_PROTOCOL)
 
     if mcmc is not None:
         output_path = os.path.join(output_dir, MCMC_FILE)
@@ -121,12 +110,12 @@ def save(
         with open(output_path, "w") as f:
             json.dump(meta, f, indent=2, sort_keys=True)
 
-    logger.info(f"Saved to {output_dir}")
+    logger.debug("Saved to %s", output_dir)
     gc.collect()
 
 
-def load(
-    model_dir: str,
+def _load(
+    output_dir: str,
     *,
     memmap_draw: int | None = None,
     data_file: str = DATA_FILE,
@@ -139,60 +128,62 @@ def load(
     dict[str, LabelEncoder] | None,
     MCMC | None,
 ]:
-    """
-    Load hbMEP output saved with `save(...)`.
-
-    Parameters
-    ----------
-    model_dir
-        Directory containing saved outputs.
-    data_file
-        Pickle file containing `(df, encoder)`.
-    model_state_file
-        Pickle file containing `(model_state,)`.
-    mcmc_file
-        Pickle file containing `(mcmc,)`.
-    memmap_draw
-        If None, load full posterior arrays into RAM.
-        If an integer, memory-map each posterior array and return only that
-        draw slice with shape `(1, ...)`. In this case, `mcmc` is not loaded.
-
-    Returns
-    -------
-    model_state, df, posterior, encoder, mcmc
-    """
     model_state = None
     df, encoder = None, None
     posterior: dict[str, np.ndarray] = {}
     mcmc = None
 
-    src = os.path.join(model_dir, model_state_file)
+    src = os.path.join(output_dir, model_state_file)
     try:
         with open(src, "rb") as f:
             model_state, = pickle.load(f)
     except FileNotFoundError:
-        logger.info(f"{model_state_file} not found in {model_dir}")
+        logger.debug("%s not found in %s", model_state_file, output_dir)
 
-    src = os.path.join(model_dir, data_file)
+    df_path = os.path.join(output_dir, DF_FILE)
     try:
-        with open(src, "rb") as f:
-            df, encoder = pickle.load(f)
-            if memmap_draw is not None and df is not None:
-                df = df.iloc[[0]].copy()
+        with open(df_path, "rb") as f:
+            df = pickle.load(f)
     except FileNotFoundError:
-        logger.info(f"{data_file} not found in {model_dir}")
+        logger.debug("%s not found in %s", DF_FILE, output_dir)
+
+    encoder_path = os.path.join(output_dir, ENCODER_FILE)
+    try:
+        with open(encoder_path, "rb") as f:
+            encoder_classes = pickle.load(f)
+    except FileNotFoundError:
+        logger.debug("%s not found in %s", ENCODER_FILE, output_dir)
+    else:
+        encoder = {}
+        for name, classes in encoder_classes.items():
+            label_encoder = LabelEncoder()
+            label_encoder.classes_ = classes
+            encoder[name] = label_encoder
+
+    if df is None or encoder is None:
+        legacy_path = os.path.join(output_dir, data_file)
+        try:
+            with open(legacy_path, "rb") as f:
+                legacy_df, legacy_encoder = pickle.load(f)
+        except FileNotFoundError:
+            logger.debug("%s not found in %s", data_file, output_dir)
+        else:
+            if df is None:
+                df = legacy_df
+            if encoder is None:
+                encoder = legacy_encoder
 
     if memmap_draw is None:
-        src = os.path.join(model_dir, mcmc_file)
+        src = os.path.join(output_dir, mcmc_file)
         try:
             with open(src, "rb") as f:
                 mcmc, = pickle.load(f)
         except FileNotFoundError:
-            logger.info(f"{mcmc_file} not found in {model_dir}")
-        except Exception as e:
-            logger.info(f"MCMC load info: {e}")
+            pass  # MCMC is optional.
+        except Exception as exc:
+            logger.warning("Could not load MCMC from %s: %s", src, exc)
 
-    posterior_dir = os.path.join(model_dir, POSTERIOR_DIR)
+    posterior_dir = os.path.join(output_dir, POSTERIOR_DIR)
     if os.path.isdir(posterior_dir):
         src = os.path.join(posterior_dir, POSTERIOR_KEYS_PKL)
         with open(src, "rb") as f:
@@ -209,13 +200,12 @@ def load(
                     f"memmap_draw {memmap_draw} out of range [0, {num_draws - 1}]"
                 )
 
-        items = sorted(meta["items"], key=lambda d: d["index"])
+        items = sorted(meta["items"], key=lambda item: item["index"])
         if len(items) != len(keys_list):
             raise ValueError("Posterior keys and items length mismatch")
 
         for i, key in enumerate(keys_list):
-            fname = items[i]["file"]
-            src = os.path.join(posterior_dir, fname)
+            src = os.path.join(posterior_dir, items[i]["file"])
             if memmap_draw is None:
                 posterior[key] = np.load(src, mmap_mode=None)
             else:
@@ -224,3 +214,61 @@ def load(
                 del mm
 
     return model_state, posterior, df, encoder, mcmc
+
+
+@dataclass
+class InferenceResult(Generic[ModelT]):
+    model: ModelT
+    posterior: dict[str, np.ndarray]
+    df: pd.DataFrame | None = None
+    encoder: dict[str, LabelEncoder] | None = None
+    mcmc: MCMC | None = None
+
+    def save(self, output_dir: str, *, save_mcmc: bool = False) -> None:
+        save(
+            output_dir,
+            model_state=self.model.state_dict(),
+            posterior=self.posterior,
+            df=self.df,
+            encoder=self.encoder,
+            mcmc=self.mcmc if save_mcmc else None,
+        )
+
+    @classmethod
+    def load(
+        cls,
+        output_dir: str,
+        *,
+        model_class: type[ModelT],
+        memmap_draw: int | None = None,
+    ) -> "InferenceResult[ModelT]":
+        state, posterior, df, encoder, mcmc = _load(
+            output_dir,
+            memmap_draw=memmap_draw,
+        )
+        if state is None:
+            raise ValueError(f"No model state found in {output_dir}")
+
+        model = model_class()
+        model.load_state_dict(state)
+
+        return cls(
+            model=model,
+            posterior=posterior,
+            df=df,
+            encoder=encoder,
+            mcmc=mcmc,
+        )
+
+
+def load(
+    output_dir: str,
+    *,
+    model_class: type[ModelT],
+    memmap_draw: int | None = None,
+) -> InferenceResult[ModelT]:
+    return InferenceResult.load(
+        output_dir,
+        model_class=model_class,
+        memmap_draw=memmap_draw,
+    )

@@ -16,24 +16,15 @@ __version__ = version("hbmep")
 from hbmep.functional import functional, inverse, integrate
 from hbmep.dataset import (
     process,
-    fit_transform,
     inverse_transform,
     make_features,
     make_prediction_dataset,
 )
-from hbmep.plotter import plot
-from hbmep.infer import (
-    get_regressors,
-    get_response,
-    get_dependencies,
-    trace,
-    run,
-    predict,
-)
+from hbmep.plotter import plotter
 from hbmep.model import (
     BaseModel,
-    NonHierarchicalBaseModel,
     StandardHB,
+    InferenceResult,
 )
 from hbmep.model.util import save, load
 from hbmep import metrics

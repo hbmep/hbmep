@@ -5,16 +5,24 @@ from time import time, perf_counter
 from functools import wraps
 from collections.abc import Iterable, Callable
 
-import seaborn as sns
+from io import BytesIO
+from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_pdf import PdfPages
+import seaborn as sns
 from sklearn.preprocessing import LabelEncoder
 from joblib import Parallel, delayed
 
 logger = logging.getLogger(__name__)
 FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+SVG_NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", SVG_NS)
 
 
 def timing(f):
@@ -97,6 +105,8 @@ def make_pdf(figures: list[Figure], output_path: str, dpi=100):
         figures (List[Figure]): List of figures to save.
         output_path (str): Path to the output PDF file.
     """
+    if Path(output_path).suffix.lower() == ".svg":
+        return make_svg(figures, output_path, dpi=dpi)
     logger.info(f"Saving pdf...")
     with PdfPages(output_path) as pdf:
         for fig in figures:
@@ -220,3 +230,70 @@ def run_batched(
         del results
 
     return out
+
+
+def make_svg(figures, output_path, dpi=100, gap=12):
+    """Stack figures vertically in one SVG."""
+    pages = []
+
+    for i, fig in enumerate(figures):
+        buffer = BytesIO()
+        fig.savefig(buffer, format="svg", bbox_inches="tight", dpi=dpi)
+        page = ET.fromstring(buffer.getvalue())
+
+        _, _, width, height = map(float, page.attrib["viewBox"].split())
+
+        ids = {
+            element.attrib["id"]: f"fig{i}_{element.attrib['id']}"
+            for element in page.iter()
+            if "id" in element.attrib
+        }
+
+        for element in page.iter():
+            for key, value in list(element.attrib.items()):
+                if key == "id":
+                    element.set(key, ids[value])
+                elif key in ("href", "{http://www.w3.org/1999/xlink}href"):
+                    if value.startswith("#") and value[1:] in ids:
+                        element.set(key, "#" + ids[value[1:]])
+                else:
+                    element.set(
+                        key,
+                        re.sub(
+                            r"url\\(#([^)]+)\\)",
+                            lambda match: f"url(#{ids.get(match[1], match[1])})",
+                            value,
+                        ),
+                    )
+
+        pages.append((page, width, height))
+
+    if not pages:
+        raise ValueError("No figures to save")
+
+    width = max(w for _, w, _ in pages)
+    height = sum(h for _, _, h in pages) + gap * (len(pages) - 1)
+
+    root = ET.Element(
+        f"{{{SVG_NS}}}svg",
+        {
+            "width": f"{width}pt",
+            "height": f"{height}pt",
+            "viewBox": f"0 0 {width} {height}",
+        },
+    )
+
+    y = 0
+    for page, w, h in pages:
+        page.attrib.update(
+            x="0", y=str(y), width=str(w), height=str(h)
+        )
+        root.append(page)
+        y += h + gap
+
+    ET.ElementTree(root).write(
+        Path(output_path), encoding="utf-8", xml_declaration=True
+    )
+
+    for fig in figures:
+        plt.close(fig)
