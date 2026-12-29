@@ -43,10 +43,10 @@ examples/using_logistic5
 :caption: API Reference
 :maxdepth: 1
 
+api/base_model
+api/standard
 api/functional
 api/inverse
 api/integrate
-api/base_model
-api/standard
 api/metrics
 ```
