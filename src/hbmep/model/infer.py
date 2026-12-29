@@ -18,7 +18,11 @@ logger = logging.getLogger(__name__)
 
 class InferenceMixin:
     def take_intensity(self, df: pd.DataFrame) -> np.ndarray:
-        return df[[self.intensity]].to_numpy()
+        columns = (
+            self.intensity if isinstance(self.intensity, list)
+            else [self.intensity]
+        )
+        return df[columns].to_numpy()
 
     def take_features(self, df: pd.DataFrame) -> np.ndarray:
         return df[self.features].to_numpy()
