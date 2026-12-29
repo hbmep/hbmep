@@ -16,6 +16,20 @@ EPS = 1e-3
 
 
 class StandardHB(BaseModel):
+    """
+    Standard hierarchical Bayesian model for MEP recruitment curves.
+
+    Supports multiple recruitment functions, an optional mixture component for
+    outliers, and an optional joint prior for threshold, growth rate, and
+    saturation height in the rectified-logistic model.
+
+    Notes
+    -----
+    - Uses default priors for TMS 0--100% MSO intensity and peak-to-peak MEP
+      amplitudes in millivolts (mV).
+    - To customize the default priors, subclass ``StandardHB`` and override
+      the ``_priors`` property.
+    """
     def __init__(
         self,
         *args,

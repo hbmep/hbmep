@@ -26,8 +26,8 @@ class BaseModel(InferenceMixin, Variables):
     Base class for hbMEP models.
 
     This class provides core functionality for loading and processing datasets,
-    running inference (MCMC) to estimate curves, generating predictions,
-    and plotting datasets and estimated curves.
+    running MCMC to estimate curves, generating predictions,
+    and plotting data and estimated curves.
 
     Notes
     -----
